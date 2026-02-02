@@ -29,6 +29,14 @@ pub enum Commands {
         #[arg(long, short = 't', default_value = "100")]
         timeout: u64,
 
+        /// Enable protocol probes
+        #[arg(long)]
+        probes: bool,
+
+        /// Probe timeout in milliseconds (default: 2000)
+        #[arg(long, default_value = "2000")]
+        probe_timeout: u64,
+
         /// Output as JSON
         #[arg(long, short)]
         json: bool,

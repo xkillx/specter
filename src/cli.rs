@@ -40,6 +40,10 @@ pub enum Commands {
         /// Output as JSON
         #[arg(long, short)]
         json: bool,
+
+        /// Enable feature extraction (requires --probes)
+        #[arg(long, short = 'f', requires = "probes")]
+        features: bool,
     },
 }
 

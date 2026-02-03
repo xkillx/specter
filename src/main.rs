@@ -1,11 +1,13 @@
 mod cli;
 mod scanner;
 mod probe;
+mod feature;
 mod output;
 
 use clap::Parser;
 use cli::{Cli, parse_ports};
 use probe::ProbeRegistry;
+use feature::FeatureExtractorRegistry;
 use std::time::Duration;
 use std::collections::HashMap;
 
@@ -22,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
             probes: enable_probes,
             probe_timeout,
             json,
+            features: enable_features,
         } => {
             // Parse port range
             let port_list = parse_ports(&ports)?;
@@ -61,18 +64,55 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
 
-                // Output results
-                if json {
-                    output::print_probe_results_json(&target, &probe_results)?;
-                } else {
-                    for port in &open_ports {
-                        if let Some(results) = probe_results.get(port) {
-                            output::print_probe_results(*port, results);
-                        }
+                if enable_features {
+                    // Initialize feature extractor registry
+                    let feature_registry = FeatureExtractorRegistry::new();
+
+                    eprintln!("Extracting features...");
+
+                    // Extract features from probe results
+                    let mut feature_results: HashMap<u16, Vec<Result<feature::Features, feature::ExtractionError>>> = HashMap::new();
+
+                    for (port, results) in &probe_results {
+                        // Filter successful responses
+                        let successful_responses: Vec<probe::ProbeResponse> = results
+                            .iter()
+                            .filter_map(|r| r.as_ref().ok())
+                            .cloned()
+                            .collect();
+
+                        // Extract features
+                        let features = feature_registry.extract_from_responses(&successful_responses);
+                        feature_results.insert(*port, features);
                     }
 
-                    println!("\nFound {} open port(s) in {:.2}s",
-                             open_ports.len(), elapsed.as_secs_f64());
+                    // Output results
+                    if json {
+                        output::print_feature_results_json(&target, &feature_results)?;
+                    } else {
+                        for port in &open_ports {
+                            if let Some(features) = feature_results.get(port) {
+                                output::print_features(*port, features);
+                            }
+                        }
+
+                        println!("\nFound {} open port(s) in {:.2}s",
+                                 open_ports.len(), elapsed.as_secs_f64());
+                    }
+                } else {
+                    // Output results
+                    if json {
+                        output::print_probe_results_json(&target, &probe_results)?;
+                    } else {
+                        for port in &open_ports {
+                            if let Some(results) = probe_results.get(port) {
+                                output::print_probe_results(*port, results);
+                            }
+                        }
+
+                        println!("\nFound {} open port(s) in {:.2}s",
+                                 open_ports.len(), elapsed.as_secs_f64());
+                    }
                 }
             } else {
                 // Output just open ports

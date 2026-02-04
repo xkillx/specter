@@ -1,5 +1,7 @@
 use crate::probe::{ProbeError, ProbeResponse};
 use crate::feature::{ExtractionError, Features};
+use crate::fingerprint::FingerprintMatch;
+use crate::fingerprint::FingerprintMatcher;
 use std::collections::HashMap;
 
 /// Print probe results in a human-readable format
@@ -182,6 +184,118 @@ pub fn print_feature_results_json(
                 Err(_) => {
                     // Skip failed extractions in JSON output
                 }
+            }
+        }
+
+        output[port_str] = port_data;
+    }
+
+    println!("{}", serde_json::to_string_pretty(&output)?);
+    Ok(())
+}
+
+/// Print fingerprint match results in a human-readable format
+pub fn print_fingerprint(port: u16, match_result: &FingerprintMatch, features: &[Features]) {
+    println!("\n--- Port {} ---", port);
+
+    // Service identification
+    println!(
+        "  Service: {} {}",
+        match_result.service,
+        match_result.version.as_ref().map(|v| v.as_str()).unwrap_or("")
+    );
+
+    // Confidence with visual indicator
+    let confidence_percent = (match_result.confidence * 100.0) as u32;
+    let confidence_indicator = if confidence_percent >= 90 {
+        "██████████"
+    } else if confidence_percent >= 70 {
+        "███████░░░"
+    } else if confidence_percent >= 50 {
+        "████░░░░░░"
+    } else {
+        "███░░░░░░░"
+    };
+
+    println!("  Confidence: {}% {}", confidence_percent, confidence_indicator);
+
+    // Matched rules
+    if !match_result.matched_rules.is_empty() {
+        println!("  Matched Rules:");
+        for rule in &match_result.matched_rules {
+            if rule.matched {
+                println!("    ├── ✓ [{}] (weight: {:.2})", rule.rule_id, rule.weight);
+                for detail in &rule.details {
+                    println!("    │   └── {}", detail);
+                }
+            }
+        }
+    }
+
+    // CVE warnings
+    if !match_result.cves.is_empty() {
+        println!("  ⚠ Known CVEs:");
+        for cve in &match_result.cves {
+            println!("    • {}", cve);
+        }
+    }
+
+    // Feature summary
+    println!("  Extracted Features:");
+    for feature in features {
+        println!("    [{}]", feature.protocol);
+        match &feature.data {
+            crate::feature::FeatureData::Http(http) => {
+                if let Some(server) = &http.server {
+                    println!("      Server: {}", server);
+                }
+                if let Some(code) = http.status_code {
+                    println!("      Status: {}", code);
+                }
+            }
+            crate::feature::FeatureData::Ssh(ssh) => {
+                println!("      Software: {}", ssh.software_version);
+            }
+            crate::feature::FeatureData::Tls(tls) => {
+                if let Some(version) = &tls.tls_version {
+                    println!("      TLS: {}", version);
+                }
+                if let Some(cipher) = &tls.cipher_suite {
+                    println!("      Cipher: {}", cipher);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Print fingerprint match results as JSON
+pub fn print_fingerprint_results_json(
+    _target: &str,
+    results: &HashMap<u16, Vec<Result<Features, ExtractionError>>>,
+    matcher: Option<&FingerprintMatcher>,
+) -> Result<(), serde_json::Error> {
+    let mut output: serde_json::Value = serde_json::json!({});
+
+    for (port, features) in results {
+        let port_str = port.to_string();
+        let mut port_data: serde_json::Value = serde_json::json!({});
+
+        // Filter successful features
+        let valid_features: Vec<Features> = features
+            .iter()
+            .filter_map(|f| f.as_ref().ok())
+            .cloned()
+            .collect();
+
+        // Add features to output
+        let features_array = serde_json::to_value(&valid_features)?;
+        port_data["features"] = features_array;
+
+        // Perform fingerprint matching if matcher is available
+        if let Some(matcher) = matcher {
+            if let Some(match_result) = matcher.match_features(&valid_features).ok().flatten() {
+                port_data["fingerprint"] = serde_json::to_value(&match_result)?;
             }
         }
 

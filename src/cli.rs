@@ -44,6 +44,18 @@ pub enum Commands {
         /// Enable feature extraction (requires --probes)
         #[arg(long, short = 'f', requires = "probes")]
         features: bool,
+
+        /// Enable fingerprint matching (requires --features)
+        #[arg(long, requires = "features")]
+        fingerprint: bool,
+
+        /// Minimum confidence threshold for fingerprints (0.0 - 1.0)
+        #[arg(long, default_value = "0.5")]
+        min_confidence: f64,
+
+        /// Path to fingerprint database
+        #[arg(long, default_value = "fingerprints.yaml")]
+        fingerprint_db: String,
     },
 }
 

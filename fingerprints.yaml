@@ -1,0 +1,224 @@
+# Specter Fingerprint Database
+# Service fingerprinting rules
+
+rules:
+  # === nginx ===
+  - id: nginx_http_server
+    service: nginx
+    description: "nginx detected via HTTP Server header"
+    protocol: HTTP
+    weight: 0.9
+    conditions:
+      http:
+        server_pattern: "nginx"
+
+  - id: nginx_http_headers
+    service: nginx
+    description: "nginx detected via HTTP headers"
+    protocol: HTTP
+    weight: 0.7
+    min_matches: 2
+    conditions:
+      http:
+        required_headers:
+          - server
+
+  - id: nginx_tls_cert
+    service: nginx
+    description: "nginx detected via TLS certificate"
+    protocol: TLS
+    weight: 0.5
+    conditions:
+      tls:
+        cert_issuer_pattern: "Let's Encrypt|nginx"
+
+  # === Apache ===
+  - id: apache_http_server
+    service: Apache
+    description: "Apache detected via HTTP Server header"
+    protocol: HTTP
+    weight: 0.9
+    conditions:
+      http:
+        server_pattern: "Apache"
+
+  - id: apache_http_headers
+    service: Apache
+    description: "Apache detected via HTTP headers"
+    protocol: HTTP
+    weight: 0.6
+    conditions:
+      http:
+        header_patterns:
+          server: "Apache.*"
+
+  # === OpenSSH ===
+  - id: openssh_banner
+    service: OpenSSH
+    description: "OpenSSH detected via banner"
+    protocol: SSH
+    weight: 0.95
+    conditions:
+      ssh:
+        software_pattern: "OpenSSH"
+
+  - id: openssh_version_8
+    service: OpenSSH
+    description: "OpenSSH 8.x detected"
+    protocol: SSH
+    weight: 0.8
+    conditions:
+      ssh:
+        software_pattern: "OpenSSH"
+        version_pattern: "^8\\."
+
+  - id: openssh_version_9
+    service: OpenSSH
+    description: "OpenSSH 9.x detected"
+    protocol: SSH
+    weight: 0.8
+    conditions:
+      ssh:
+        software_pattern: "OpenSSH"
+        version_pattern: "^9\\."
+
+  # === vsftpd ===
+  - id: vsftpd_banner
+    service: vsftpd
+    description: "vsftpd detected via banner"
+    protocol: FTP
+    weight: 0.9
+    conditions:
+      ftp:
+        banner_pattern: "vsftpd"
+
+  # === ProFTPD ===
+  - id: proftpd_banner
+    service: ProFTPD
+    description: "ProFTPD detected via banner"
+    protocol: FTP
+    weight: 0.9
+    conditions:
+      ftp:
+        banner_pattern: "ProFTPD"
+
+  # === Postfix ===
+  - id: postfix_smtp
+    service: Postfix
+    description: "Postfix detected via SMTP"
+    protocol: SMTP
+    weight: 0.9
+    conditions:
+      smtp:
+        server_type_pattern: "Postfix"
+
+  # === Sendmail ===
+  - id: sendmail_smtp
+    service: Sendmail
+    description: "Sendmail detected via SMTP"
+    protocol: SMTP
+    weight: 0.9
+    conditions:
+      smtp:
+        server_type_pattern: "Sendmail"
+
+  # === Cloudflare ===
+  - id: cloudflare_http
+    service: Cloudflare
+    description: "Cloudflare CDN detected"
+    protocol: HTTP
+    weight: 0.95
+    conditions:
+      http:
+        server_pattern: "cloudflare"
+
+  - id: cloudflare_tls
+    service: Cloudflare
+    description: "Cloudflare detected via TLS"
+    protocol: TLS
+    weight: 0.85
+    conditions:
+      tls:
+        cert_issuer_pattern: "Cloudflare"
+
+  # === IIS ===
+  - id: iis_http
+    service: IIS
+    description: "IIS detected via HTTP"
+    protocol: HTTP
+    weight: 0.9
+    conditions:
+      http:
+        server_pattern: "IIS"
+
+  # === Generic detection rules ===
+  - id: generic_http
+    service: HTTP
+    description: "Generic HTTP server"
+    protocol: HTTP
+    weight: 0.3
+    min_matches: 1
+    conditions:
+      http:
+        status_code: 200
+
+  - id: generic_tls
+    service: TLS
+    description: "Generic TLS service"
+    protocol: TLS
+    weight: 0.3
+    min_matches: 1
+    conditions:
+      tls:
+        version: "TLSv1.*"
+
+  - id: generic_ssh
+    service: SSH
+    description: "Generic SSH service"
+    protocol: SSH
+    weight: 0.4
+    conditions:
+      ssh:
+        software_pattern: ".*"
+
+  - id: generic_ftp
+    service: FTP
+    description: "Generic FTP service"
+    protocol: FTP
+    weight: 0.3
+    conditions:
+      ftp:
+        banner_pattern: ".*"
+
+  - id: generic_smtp
+    service: SMTP
+    description: "Generic SMTP service"
+    protocol: SMTP
+    weight: 0.3
+    conditions:
+      smtp:
+        server_type_pattern: ".*"
+
+# CVE mappings
+cves:
+  nginx:
+    "1.18.0":
+      - "CVE-2021-23017"
+    "1.19.*":
+      - "CVE-2021-23017"
+    "1.2\\d\\..*":
+      - "CVE-2019-20372"
+  openssh:
+    "8.*":
+      - "CVE-2021-36368"
+    "< 8.0":
+      - "CVE-2016-0777"
+      - "CVE-2016-0778"
+    "9\\.0.*":
+      - "CVE-2021-41617"
+  apache:
+    "2.4.*":
+      - "CVE-2021-41773"
+      - "CVE-2021-42013"
+    "2\\.2\\..*":
+      - "CVE-2017-15715"

@@ -2,12 +2,14 @@ mod cli;
 mod scanner;
 mod probe;
 mod feature;
+mod fingerprint;
 mod output;
 
 use clap::Parser;
 use cli::{Cli, parse_ports};
 use probe::ProbeRegistry;
 use feature::FeatureExtractorRegistry;
+use fingerprint::FingerprintMatcher;
 use std::time::Duration;
 use std::collections::HashMap;
 
@@ -25,6 +27,9 @@ async fn main() -> anyhow::Result<()> {
             probe_timeout,
             json,
             features: enable_features,
+            fingerprint: enable_fingerprint,
+            min_confidence,
+            fingerprint_db,
         } => {
             // Parse port range
             let port_list = parse_ports(&ports)?;
@@ -70,6 +75,24 @@ async fn main() -> anyhow::Result<()> {
 
                     eprintln!("Extracting features...");
 
+                    // Load fingerprint database if fingerprinting is enabled
+                    let fingerprint_matcher = if enable_fingerprint {
+                        eprintln!("Loading fingerprint database...");
+                        match fingerprint::FingerprintDatabase::from_file(&fingerprint_db) {
+                            Ok(db) => {
+                                eprintln!("Fingerprint database loaded with {} rules", db.all_rules().len());
+                                Some(FingerprintMatcher::new(db).with_min_confidence(min_confidence))
+                            }
+                            Err(e) => {
+                                eprintln!("Warning: Failed to load fingerprint database: {}", e);
+                                eprintln!("Continuing without fingerprinting...");
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+
                     // Extract features from probe results
                     let mut feature_results: HashMap<u16, Vec<Result<feature::Features, feature::ExtractionError>>> = HashMap::new();
 
@@ -88,11 +111,33 @@ async fn main() -> anyhow::Result<()> {
 
                     // Output results
                     if json {
-                        output::print_feature_results_json(&target, &feature_results)?;
+                        if enable_fingerprint {
+                            output::print_fingerprint_results_json(&target, &feature_results, fingerprint_matcher.as_ref())?;
+                        } else {
+                            output::print_feature_results_json(&target, &feature_results)?;
+                        }
                     } else {
                         for port in &open_ports {
                             if let Some(features) = feature_results.get(port) {
-                                output::print_features(*port, features);
+                                // Filter successful features
+                                let valid_features: Vec<feature::Features> = features
+                                    .iter()
+                                    .filter_map(|f| f.as_ref().ok())
+                                    .cloned()
+                                    .collect();
+
+                                if let Some(matcher) = &fingerprint_matcher {
+                                    // Perform fingerprint matching
+                                    if let Some(match_result) = matcher.match_features(&valid_features)? {
+                                        output::print_fingerprint(*port, &match_result, &valid_features);
+                                    } else {
+                                        // No match found, just show features
+                                        output::print_features(*port, features);
+                                    }
+                                } else {
+                                    // Just show features
+                                    output::print_features(*port, features);
+                                }
                             }
                         }
 

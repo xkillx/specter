@@ -1,17 +1,479 @@
-use crate::probe::{ProbeError, ProbeResponse};
-use crate::feature::{ExtractionError, Features};
-use crate::fingerprint::FingerprintMatch;
-use crate::fingerprint::FingerprintMatcher;
-use std::collections::HashMap;
+//! Enhanced output module with colored terminal output, progress bars, and structured formatting
 
-/// Print probe results in a human-readable format
+use crate::feature::Features;
+use crate::fingerprint::FingerprintMatch;
+use colored::{Colorize, Colorize as _};
+use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
+use std::time::Duration;
+
+/// Verbosity level for output
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Verbosity {
+    Quiet = 0,
+    Normal = 1,
+    Verbose = 2,
+    Debug = 3,
+}
+
+impl Verbosity {
+    pub fn from_levels(verbose: u8, quiet: bool) -> Self {
+        if quiet {
+            Verbosity::Quiet
+        } else {
+            match verbose {
+                0 => Verbosity::Normal,
+                1 => Verbosity::Verbose,
+                _ => Verbosity::Debug,
+            }
+        }
+    }
+}
+
+/// Output manager for handling colored and formatted output
+pub struct OutputManager {
+    verbosity: Verbosity,
+    colored: bool,
+    progress_enabled: bool,
+}
+
+impl OutputManager {
+    pub fn new(verbosity: Verbosity, colored: bool, progress_enabled: bool) -> Self {
+        Self {
+            verbosity,
+            colored,
+            progress_enabled,
+        }
+    }
+
+    /// Get the current verbosity level
+    pub fn verbosity(&self) -> Verbosity {
+        self.verbosity
+    }
+
+    /// Print a message if verbosity level is sufficient
+    pub fn print(&self, level: Verbosity, msg: &str) {
+        if self.verbosity >= level {
+            println!("{}", msg);
+        }
+    }
+
+    /// Print info message (blue)
+    pub fn info(&self, msg: &str) {
+        if self.verbosity >= Verbosity::Normal {
+            let msg = if self.colored {
+                msg.bright_cyan()
+            } else {
+                msg.normal()
+            };
+            println!("{}", msg);
+        }
+    }
+
+    /// Print success message (green)
+    pub fn success(&self, msg: &str) {
+        if self.verbosity >= Verbosity::Normal {
+            let msg = if self.colored {
+                msg.green()
+            } else {
+                msg.normal()
+            };
+            println!("{}", msg);
+        }
+    }
+
+    /// Print warning message (yellow)
+    pub fn warning(&self, msg: &str) {
+        if self.verbosity >= Verbosity::Normal {
+            let msg = if self.colored {
+                msg.yellow()
+            } else {
+                msg.normal()
+            };
+            println!("Warning: {}", msg);
+        }
+    }
+
+    /// Print error message (red)
+    pub fn error(&self, msg: &str) {
+        let msg = if self.colored {
+            msg.red()
+        } else {
+            msg.normal()
+        };
+        eprintln!("Error: {}", msg);
+    }
+
+    /// Print debug message
+    pub fn debug(&self, msg: &str) {
+        if self.verbosity >= Verbosity::Debug {
+            let msg = if self.colored {
+                msg.dimmed()
+            } else {
+                msg.normal()
+            };
+            eprintln!("DEBUG: {}", msg);
+        }
+    }
+
+    /// Create a progress bar
+    pub fn progress_bar(&self, length: u64) -> ProgressBar {
+        if !self.progress_enabled || self.verbosity <= Verbosity::Quiet {
+            return ProgressBar::hidden();
+        }
+
+        let bar = ProgressBar::new(length);
+        bar.set_draw_target(ProgressDrawTarget::stderr());
+
+        bar.set_style(
+            ProgressStyle::default_bar()
+                .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} ({eta})")
+                .unwrap()
+                .progress_chars("##-")
+        );
+
+        bar
+    }
+
+    /// Create a spinner for operations without known length
+    pub fn spinner(&self, message: &str) -> ProgressBar {
+        if !self.progress_enabled || self.verbosity <= Verbosity::Quiet {
+            return ProgressBar::hidden();
+        }
+
+        let spinner = ProgressBar::new_spinner();
+        spinner.set_draw_target(ProgressDrawTarget::stderr());
+        spinner.enable_steady_tick(Duration::from_millis(100));
+
+        let style = ProgressStyle::default_spinner()
+            .template("{spinner:.green} {msg}")
+            .unwrap();
+
+        spinner.set_style(style);
+        spinner.set_message(message.to_string());
+
+        spinner
+    }
+}
+
+/// Scan statistics
+#[derive(Debug, Clone, Default)]
+pub struct ScanStats {
+    pub ports_scanned: usize,
+    pub open_ports: usize,
+    pub services_identified: usize,
+    pub total_cves: usize,
+    pub scan_duration: Duration,
+    pub scanning_time: Duration,
+    pub probing_time: Option<Duration>,
+    pub feature_time: Option<Duration>,
+    pub fingerprint_time: Option<Duration>,
+}
+
+impl ScanStats {
+    /// Calculate throughput in ports per second
+    pub fn throughput(&self) -> f64 {
+        let secs = self.scan_duration.as_secs_f64();
+        if secs > 0.0 {
+            self.ports_scanned as f64 / secs
+        } else {
+            0.0
+        }
+    }
+
+    /// Format a friendly summary
+    pub fn summary(&self) -> String {
+        format!(
+            "Summary:\n  Ports scanned: {}\n  Open ports: {}\n  Services identified: {}\n  Total time: {:.2}s\n  Throughput: {:.0} ports/sec",
+            self.ports_scanned,
+            self.open_ports,
+            self.services_identified,
+            self.scan_duration.as_secs_f64(),
+            self.throughput()
+        )
+    }
+}
+
+/// Print scan header with target info
+pub fn print_header(manager: &OutputManager, target: &str, port_count: usize) {
+    if manager.verbosity <= Verbosity::Quiet {
+        return;
+    }
+
+    let header = format!(
+        "{}",
+        format!(
+            "\n{} Specter Scanner {}\n{}",
+            "═".repeat(40),
+            "═".repeat(40),
+            format!("Target: {}", target.bright_blue())
+        )
+    );
+
+    manager.print(Verbosity::Normal, &header);
+    manager.print(
+        Verbosity::Verbose,
+        &format!("  Ports to scan: {}", port_count),
+    );
+}
+
+/// Print port scan progress
+pub fn print_scan_progress(manager: &OutputManager, port: u16, status: &str) {
+    manager.debug(&format!("Port {}: {}", port, status));
+}
+
+/// Print open port
+pub fn print_open_port(manager: &OutputManager, port: u16) {
+    if manager.verbosity >= Verbosity::Normal {
+        let msg = if manager.colored {
+            format!("  {} Port {} is open", "✓".green(), port.to_string().green())
+        } else {
+            format!("  [*] Port {} is open", port)
+        };
+        println!("{}", msg);
+    }
+}
+
+/// Print no open ports message
+pub fn print_no_open_ports(manager: &OutputManager, target: &str) {
+    manager.warning(&format!("No open ports found on {}", target));
+}
+
+/// Print fingerprint match result with enhanced formatting
+pub fn print_fingerprint(
+    manager: &OutputManager,
+    port: u16,
+    match_result: &FingerprintMatch,
+    features: &[Features],
+) {
+    if manager.verbosity <= Verbosity::Quiet {
+        // In quiet mode, just print service info
+        println!(
+            "{}:{}",
+            port,
+            match_result.service
+        );
+        return;
+    }
+
+    let box_top = "┌─────────────────────────────────────────────┐";
+    let box_sep = "├─────────────────────────────────────────────┤";
+    let box_btm = "└─────────────────────────────────────────────┘";
+
+    println!("\n{}", box_top.dimmed());
+    println!("│ Port {} {:─>34}│",
+        format!("{}/TCP", port).bright_cyan(),
+        ""
+    );
+    println!("{}", box_sep.dimmed());
+
+    // Service identification
+    let version_str = match_result.version.as_ref()
+        .map(|v| v.as_str())
+        .unwrap_or("");
+
+    println!("│ Service: {} {} {:─>23}│",
+        match_result.service.bright_green(),
+        version_str.bright_white(),
+        ""
+    );
+
+    // Confidence bar
+    let confidence_percent = (match_result.confidence * 100.0) as u32;
+    let filled = (confidence_percent / 10) as usize;
+    let empty = 10 - filled;
+
+    let confidence_color = if confidence_percent >= 90 {
+        "█".green()
+    } else if confidence_percent >= 70 {
+        "█".bright_yellow()
+    } else if confidence_percent >= 50 {
+        "█".bright_yellow()
+    } else {
+        "█".red()
+    };
+
+    let confidence_bar = format!(
+        "{}{}",
+        "█".repeat(filled),
+        "░".repeat(empty)
+    );
+
+    println!("│ Confidence: {}% {} {:─>20}│",
+        confidence_percent.to_string().bright_white(),
+        if manager.colored {
+            confidence_bar.to_string()
+        } else {
+            confidence_bar
+        },
+        ""
+    );
+
+    println!("{}", box_sep.dimmed());
+
+    // Evidence section
+    println!("│ Evidence: {:─>38}│", "");
+
+    for rule in &match_result.matched_rules {
+        if rule.matched {
+            println!("│   {} [{}] (weight: {:.1}) {:─>15}│",
+                "✓".green(),
+                rule.rule_id.bright_cyan(),
+                rule.weight,
+                ""
+            );
+        }
+    }
+
+    println!("{}", box_sep.dimmed());
+
+    // CVE warnings
+    if !match_result.cves.is_empty() {
+        println!("│ ⚠ Known CVEs: {:─>33}│", "");
+        for cve in &match_result.cves {
+            println!("│   • {} {:─>34}│", cve.bright_red(), "");
+        }
+        println!("{}", box_sep.dimmed());
+    }
+
+    // Feature summary (only in verbose mode)
+    if manager.verbosity >= Verbosity::Verbose {
+        println!("│ Features: {:─>37}│", "");
+
+        for feature in features {
+            println!("│   [{}] {:─>35}│", feature.protocol.bright_cyan(), "");
+
+            match &feature.data {
+                crate::feature::FeatureData::Http(http) => {
+                    if let Some(server) = &http.server {
+                        println!("│     Server: {} {:─>29}│", server, "");
+                    }
+                    if let Some(code) = http.status_code {
+                        println!("│     Status: {} {:─>30}│", code.to_string().bright_white(), "");
+                    }
+                }
+                crate::feature::FeatureData::Ssh(ssh) => {
+                    println!("│     Software: {} {:─>28}│", ssh.software_version, "");
+                }
+                crate::feature::FeatureData::Tls(tls) => {
+                    if let Some(version) = &tls.tls_version {
+                        println!("│     TLS: {} {:─>33}│", version, "");
+                    }
+                    if let Some(cipher) = &tls.cipher_suite {
+                        println!("│     Cipher: {} {:─>31}│", cipher, "");
+                    }
+                }
+                _ => {}
+            }
+        }
+        println!("{}", box_sep.dimmed());
+    }
+
+    println!("{}", box_btm.dimmed());
+}
+
+/// Print scan summary statistics
+pub fn print_summary(manager: &OutputManager, stats: &ScanStats, target: &str) {
+    if manager.verbosity <= Verbosity::Quiet {
+        return;
+    }
+
+    println!();
+    let summary = stats.summary();
+    if manager.colored {
+        println!("{}", summary.bright_white());
+    } else {
+        println!("{}", summary);
+    }
+
+    // Print timing breakdown in verbose mode
+    if manager.verbosity >= Verbosity::Verbose {
+        println!("\nTiming breakdown:");
+        println!("  Scanning: {:.2}s", stats.scanning_time.as_secs_f64());
+
+        if let Some(pt) = stats.probing_time {
+            println!("  Probing: {:.2}s", pt.as_secs_f64());
+        }
+        if let Some(ft) = stats.feature_time {
+            println!("  Feature extraction: {:.2}s", ft.as_secs_f64());
+        }
+        if let Some(fpt) = stats.fingerprint_time {
+            println!("  Fingerprinting: {:.2}s", fpt.as_secs_f64());
+        }
+    }
+}
+
+/// Print just the port number (quiet mode)
+pub fn print_port_quiet(port: u16, service: Option<&str>) {
+    if let Some(svc) = service {
+        println!("{}:{}", port, svc);
+    } else {
+        println!("{}", port);
+    }
+}
+
+/// Print version information
+pub fn print_version(verbose: bool) {
+    println!("specter {}", env!("CARGO_PKG_VERSION"));
+
+    if verbose {
+        if let Ok(rustc) = std::env::var("RUSTC_VERSION") {
+            println!("Built with Rust {}", rustc);
+        }
+        println!();
+        println!("Features:");
+        println!("  • Fast async port scanning");
+        println!("  • Multi-protocol probing (HTTP, TLS, SSH, FTP, SMTP)");
+        println!("  • Service fingerprinting");
+        println!("  • CVE detection");
+        println!("  • JSON output for automation");
+    }
+}
+
+/// Helper to create colored or plain text based on settings
+pub trait ColorizeExt {
+    fn colorize(&self, color: Color, enabled: bool) -> String;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Color {
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Cyan,
+    White,
+    Dim,
+}
+
+impl ColorizeExt for str {
+    fn colorize(&self, color: Color, enabled: bool) -> String {
+        if !enabled {
+            return self.to_string();
+        }
+
+        match color {
+            Color::Red => self.red().to_string(),
+            Color::Green => self.green().to_string(),
+            Color::Yellow => self.yellow().to_string(),
+            Color::Blue => self.blue().to_string(),
+            Color::Cyan => self.cyan().to_string(),
+            Color::White => self.white().to_string(),
+            Color::Dim => self.dimmed().to_string(),
+        }
+    }
+}
+
+/// Keep old functions for compatibility
+pub use crate::feature::ExtractionError;
+pub use crate::probe::{ProbeError, ProbeResponse};
+
+/// Print probe results (legacy compatibility)
 pub fn print_probe_results(port: u16, responses: &[Result<ProbeResponse, ProbeError>]) {
     for response in responses {
         match response {
             Ok(r) => {
                 print!("Port {} → {} ", port, r.protocol);
 
-                // Print the most relevant metadata
                 if let Some(banner) = r.metadata.get("banner") {
                     println!("{}", banner);
                 } else if let Some(status_line) = r.metadata.get("status_line") {
@@ -23,63 +485,13 @@ pub fn print_probe_results(port: u16, responses: &[Result<ProbeResponse, ProbeEr
                 } else {
                     println!("response received");
                 }
-
-                // Print additional interesting metadata
-                if let Some(version) = r.metadata.get("software_version") {
-                    println!("  └─ Version: {}", version);
-                }
-                if let Some(server_name) = r.metadata.get("server_name") {
-                    println!("  └─ Server: {}", server_name);
-                }
-                if let Some(server_type) = r.metadata.get("server_type") {
-                    println!("  └─ Type: {}", server_type);
-                }
             }
-            Err(_) => {
-                // Silently skip failed probes
-            }
+            Err(_) => {}
         }
     }
 }
 
-/// Print probe results as JSON
-pub fn print_probe_results_json(
-    _target: &str,
-    results: &HashMap<u16, Vec<Result<ProbeResponse, ProbeError>>>,
-) -> Result<(), serde_json::Error> {
-    let mut output: serde_json::Value = serde_json::json!({});
-
-    for (port, responses) in results {
-        let port_str = port.to_string();
-        let mut port_data: serde_json::Value = serde_json::json!([]);
-
-        for response in responses {
-            match response {
-                Ok(r) => {
-                    let response_data = serde_json::json!({
-                        "protocol": r.protocol,
-                        "success": r.success,
-                        "metadata": r.metadata,
-                    });
-
-                    if let Some(arr) = port_data.as_array_mut() {
-                        arr.push(response_data);
-                    }
-                }
-                Err(_) => {
-                    // Skip failed probes in JSON output
-                }
-            }
-        }
-
-        output[port_str] = port_data;
-    }
-
-    println!("{}", serde_json::to_string_pretty(&output)?);
-    Ok(())
-}
-
-/// Print feature extraction results in a human-readable format
+/// Print feature results (legacy compatibility)
 pub fn print_features(port: u16, features: &[Result<Features, ExtractionError>]) {
     println!("\n--- Port {} ---", port);
 
@@ -97,29 +509,9 @@ pub fn print_features(port: u16, features: &[Result<Features, ExtractionError>])
                         if let Some(code) = http.status_code {
                             println!("    Status: {}", code);
                         }
-                        if let Some(version) = &http.http_version {
-                            println!("    HTTP Version: {}", version);
-                        }
-                        if let Some(cdn) = &http.technology.cdn {
-                            println!("    CDN: {}", cdn);
-                        }
-                        if let Some(waf) = &http.technology.waf {
-                            println!("    WAF: {}", waf);
-                        }
-                        if let Some(software) = &http.technology.server_software {
-                            println!("    Software: {}", software);
-                        }
                     }
                     crate::feature::FeatureData::Ssh(ssh) => {
                         println!("    Software: {}", ssh.software_version);
-                        if let Some(comments) = &ssh.comments {
-                            println!("    Info: {}", comments);
-                        }
-                        if ssh.software.major.is_some() || ssh.software.minor.is_some() {
-                            println!("    Version: {}.{}",
-                                ssh.software.major.unwrap_or(0),
-                                ssh.software.minor.unwrap_or(0));
-                        }
                     }
                     crate::feature::FeatureData::Tls(tls) => {
                         if let Some(version) = &tls.tls_version {
@@ -128,180 +520,16 @@ pub fn print_features(port: u16, features: &[Result<Features, ExtractionError>])
                         if let Some(cipher) = &tls.cipher_suite {
                             println!("    Cipher: {}", cipher);
                         }
-                        if tls.cert_valid {
-                            println!("    Certificate: Valid");
-                        }
-                        if let Some(time) = tls.handshake_time_ms {
-                            println!("    Handshake Time: {}ms", time);
-                        }
-                    }
-                    crate::feature::FeatureData::Ftp(ftp) => {
-                        if let Some(software) = &ftp.server_software {
-                            println!("    Server: {}", software);
-                        }
-                        println!("    Banner: {}", ftp.banner);
-                    }
-                    crate::feature::FeatureData::Smtp(smtp) => {
-                        if let Some(server) = &smtp.server_type {
-                            println!("    Type: {}", server);
-                        }
-                        if !smtp.extensions.is_empty() {
-                            println!("    Extensions: {}", smtp.extensions.join(", "));
-                        }
-                        if let Some(server_name) = &smtp.server_name {
-                            println!("    Server: {}", server_name);
-                        }
                     }
                     _ => {}
                 }
             }
-            Err(_e) => {
-                // Silently skip failed extractions
-            }
+            Err(_e) => {}
         }
     }
 }
 
-/// Print feature extraction results as JSON
-pub fn print_feature_results_json(
-    _target: &str,
-    results: &HashMap<u16, Vec<Result<Features, ExtractionError>>>,
-) -> Result<(), serde_json::Error> {
-    let mut output: serde_json::Value = serde_json::json!({});
-
-    for (port, features) in results {
-        let port_str = port.to_string();
-        let mut port_data: serde_json::Value = serde_json::json!([]);
-
-        for feature_result in features {
-            match feature_result {
-                Ok(feature) => {
-                    let feature_data = serde_json::to_value(feature)?;
-                    if let Some(arr) = port_data.as_array_mut() {
-                        arr.push(feature_data);
-                    }
-                }
-                Err(_) => {
-                    // Skip failed extractions in JSON output
-                }
-            }
-        }
-
-        output[port_str] = port_data;
-    }
-
-    println!("{}", serde_json::to_string_pretty(&output)?);
-    Ok(())
-}
-
-/// Print fingerprint match results in a human-readable format
-pub fn print_fingerprint(port: u16, match_result: &FingerprintMatch, features: &[Features]) {
-    println!("\n--- Port {} ---", port);
-
-    // Service identification
-    println!(
-        "  Service: {} {}",
-        match_result.service,
-        match_result.version.as_ref().map(|v| v.as_str()).unwrap_or("")
-    );
-
-    // Confidence with visual indicator
-    let confidence_percent = (match_result.confidence * 100.0) as u32;
-    let confidence_indicator = if confidence_percent >= 90 {
-        "██████████"
-    } else if confidence_percent >= 70 {
-        "███████░░░"
-    } else if confidence_percent >= 50 {
-        "████░░░░░░"
-    } else {
-        "███░░░░░░░"
-    };
-
-    println!("  Confidence: {}% {}", confidence_percent, confidence_indicator);
-
-    // Matched rules
-    if !match_result.matched_rules.is_empty() {
-        println!("  Matched Rules:");
-        for rule in &match_result.matched_rules {
-            if rule.matched {
-                println!("    ├── ✓ [{}] (weight: {:.2})", rule.rule_id, rule.weight);
-                for detail in &rule.details {
-                    println!("    │   └── {}", detail);
-                }
-            }
-        }
-    }
-
-    // CVE warnings
-    if !match_result.cves.is_empty() {
-        println!("  ⚠ Known CVEs:");
-        for cve in &match_result.cves {
-            println!("    • {}", cve);
-        }
-    }
-
-    // Feature summary
-    println!("  Extracted Features:");
-    for feature in features {
-        println!("    [{}]", feature.protocol);
-        match &feature.data {
-            crate::feature::FeatureData::Http(http) => {
-                if let Some(server) = &http.server {
-                    println!("      Server: {}", server);
-                }
-                if let Some(code) = http.status_code {
-                    println!("      Status: {}", code);
-                }
-            }
-            crate::feature::FeatureData::Ssh(ssh) => {
-                println!("      Software: {}", ssh.software_version);
-            }
-            crate::feature::FeatureData::Tls(tls) => {
-                if let Some(version) = &tls.tls_version {
-                    println!("      TLS: {}", version);
-                }
-                if let Some(cipher) = &tls.cipher_suite {
-                    println!("      Cipher: {}", cipher);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Print fingerprint match results as JSON
-pub fn print_fingerprint_results_json(
-    _target: &str,
-    results: &HashMap<u16, Vec<Result<Features, ExtractionError>>>,
-    matcher: Option<&FingerprintMatcher>,
-) -> Result<(), serde_json::Error> {
-    let mut output: serde_json::Value = serde_json::json!({});
-
-    for (port, features) in results {
-        let port_str = port.to_string();
-        let mut port_data: serde_json::Value = serde_json::json!({});
-
-        // Filter successful features
-        let valid_features: Vec<Features> = features
-            .iter()
-            .filter_map(|f| f.as_ref().ok())
-            .cloned()
-            .collect();
-
-        // Add features to output
-        let features_array = serde_json::to_value(&valid_features)?;
-        port_data["features"] = features_array;
-
-        // Perform fingerprint matching if matcher is available
-        if let Some(matcher) = matcher {
-            if let Some(match_result) = matcher.match_features(&valid_features).ok().flatten() {
-                port_data["fingerprint"] = serde_json::to_value(&match_result)?;
-            }
-        }
-
-        output[port_str] = port_data;
-    }
-
-    println!("{}", serde_json::to_string_pretty(&output)?);
-    Ok(())
+/// Print fingerprint (legacy compatibility)
+pub fn print_fingerprint_legacy(port: u16, match_result: &FingerprintMatch, features: &[Features]) {
+    print_fingerprint(&OutputManager::new(Verbosity::Normal, true, false), port, match_result, features);
 }

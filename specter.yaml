@@ -1,0 +1,58 @@
+# Specter Configuration File
+#
+# This file contains default settings for Specter scans.
+# CLI arguments override these values.
+#
+# Config file locations (searched in order):
+#   1. $XDG_CONFIG_HOME/specter/specter.yaml
+#   2. ~/.config/specter/specter.yaml
+#   3. ./specter.yaml
+
+# Default scan options
+defaults:
+  # Port range to scan by default
+  # Formats: "1-1000", "80,443,8080", "1-100,443,8080-9000"
+  ports: "1-1000"
+
+  # Number of concurrent connections
+  # Higher = faster, but more resource usage
+  # Recommended: 10 (stealth), 100 (normal), 500 (fast)
+  concurrency: 100
+
+  # Timeout per port in milliseconds
+  # Increase this for slow/unreliable networks
+  timeout: 1000
+
+  # Timeout for protocol probes in milliseconds
+  # Probes take longer than simple port scans
+  probe-timeout: 3000
+
+# Output preferences
+output:
+  # Output format: pretty, json, compact
+  format: "pretty"
+
+  # Show feature details in output
+  show-features: true
+
+  # Show CVE information in output
+  show-cves: true
+
+# Fingerprinting settings
+fingerprinting:
+  # Enable fingerprinting by default
+  enabled: true
+
+  # Minimum confidence threshold (0.0 - 1.0)
+  # Lower values = more matches, but less confidence
+  # Recommended: 0.5 for normal use, 0.7 for security audits
+  min-confidence: 0.5
+
+  # Path to fingerprint database
+  database: "fingerprints.yaml"
+
+# Color settings
+colors:
+  # Enable colored terminal output
+  # Set to false if your terminal doesn't support colors
+  enabled: true

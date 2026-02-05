@@ -14,3 +14,12 @@ async-trait = "0.1"
 native-tls = "0.2"
 tokio-native-tls = "0.3"
 regex = "1.10"
+# Day 5 dependencies
+colored = "2.1"
+indicatif = "0.17"
+console = "0.15"
+dirs = "5.0"
+chrono = { version = "0.4", features = ["serde"] }
+
+[build-dependencies]
+clap_complete = "4.5"
